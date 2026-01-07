@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Browser</title>
+    <style>
+        body { margin: 0; font-family: Arial, sans-serif; }
+        .gallery { display: flex; flex-direction: column; gap: 15px; padding: 10px; }
+        .date-group {}
+        .date-header { font-size: 1.2em; font-weight: bold; color: #333; margin: 8px 0 4px; }
+        .grid { 
+            display: grid; 
+            grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); 
+            gap: 4px; 
+        }
+        .grid img { 
+            width: 100px; 
+            height: 100px; 
+            object-fit: cover; 
+            cursor: pointer; 
+            filter: blur(20px); 
+            transition: filter 0.3s; 
+        }
+        .thumb-wrapper { position: relative; width: 100px; height: 100px; overflow: hidden; }
+        .thumb-wrapper img { display: block; }
+        .duration { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,0.6); color: #fff; padding: 2px 6px; border-radius: 3px; font-size: 12px; line-height: 1; }
+        .grid img.loaded { filter: none; }
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); justify-content: center; align-items: center; }
+        .modal img { max-width: 90%; max-height: 90%; }
+    </style>
+</head>
+<body>
+    <!-- 如果是目录，点击进入该目录查看图片。 -->
+    <div style="padding:10px;">
+        <a href="/" style="text-decoration:none; color:#007BFF;">Home</a>
+        <div class="dir_list">
+            <a href=""></a>
+        </div>
+    </div>
+    <div class="gallery" id="gallery"></div>
+    <div class="modal" id="modal" onclick="closeModal()">
+        <img id="modalImg" src="" alt="Full Image">
+    </div>
+    <script>
+        async function loadPhotos() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const path = urlParams.get('path') || '/';
+            const response = await fetch(`/dirname?path=${encodeURIComponent(path)}`);
+            const photos = await response.json(); // 格式: [{date, full, thumb, type}...]
+
+            const dirListDiv = document.querySelector('.dir_list');
+            dirListDiv.innerHTML = '';
+            photos.filter(p => p.type === 'dir').forEach(dir => {
+                const a = document.createElement('a');
+                a.href = `?path=${encodeURIComponent(dir.full)}`;
+                a.textContent = dir.full.split('/').pop() || '/';
+                a.style.display = 'block';
+                a.style.marginBottom = '5px';
+                dirListDiv.appendChild(a);
+            });
+
+            // 过滤仅图片 或 视频
+            const media = photos.filter(p => p.type === 'image' || p.type === 'video');
+
+            // 按日期倒序排序
+            media.sort((a, b) => b.date.localeCompare(a.date));
+
+            // 分组
+            const groups = {};
+            media.forEach(p => {
+                if (!groups[p.date]) groups[p.date] = [];
+                groups[p.date].push(p);
+            });
+
+            const gallery = document.getElementById('gallery');
+
+            Object.keys(groups).sort((a,b) => b.localeCompare(a)).forEach(date => {
+                const groupDiv = document.createElement('div');
+                groupDiv.className = 'date-group';
+
+                const header = document.createElement('div');
+                header.className = 'date-header';
+                header.textContent = date;
+                groupDiv.appendChild(header);
+
+                const grid = document.createElement('div');
+                grid.className = 'grid';
+
+                groups[date].forEach(photo => {
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'thumb-wrapper';
+
+                    const img = document.createElement('img');
+                    img.dataset.thumb = photo.thumb;
+                    img.dataset.full = photo.full;
+                    img.alt = 'Photo';
+                    img.onclick = () => loadFullAndOpen(img);
+                    wrapper.appendChild(img);
+
+                    if (photo.type === 'video') {
+                        const dur = document.createElement('div');
+                        dur.className = 'duration';
+                        dur.textContent = '00:00';
+                        wrapper.appendChild(dur);
+
+                        const v = document.createElement('video');
+                        v.preload = 'metadata';
+                        v.src = photo.full;
+                        v.onloadedmetadata = () => {
+                            const seconds = Math.floor(v.duration || 0);
+                            dur.textContent = formatTime(seconds);
+                        };
+                        v.onerror = () => {
+                            // 若元数据无法读取，保留默认显示
+                        };
+                    }
+
+                    grid.appendChild(wrapper);
+                });
+
+                groupDiv.appendChild(grid);
+                gallery.appendChild(groupDiv);
+            });
+
+            // 懒加载缩略图
+            const observer = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        const img = entry.target;
+                        const thumb = new Image();
+                        thumb.src = img.dataset.thumb;
+                        thumb.onload = () => {
+                            img.src = thumb.src;
+                            img.classList.add('loaded');
+                        };
+                        observer.unobserve(img);
+                    }
+                });
+            }, { rootMargin: '50px' });
+
+            document.querySelectorAll('.grid img').forEach(img => observer.observe(img));
+        }
+
+        function loadFullAndOpen(thumbImg) {
+            const fullSrc = thumbImg.dataset.full;
+            if (!fullSrc) return;
+            if (fullSrc.endsWith('.mp4')) {
+                // 如果是视频，直接打开新标签播放
+                window.open(fullSrc, '_blank');
+                return;
+            }
+            const modalImg = document.getElementById('modalImg');
+            modalImg.src = '';
+            const full = new Image();
+            full.src = fullSrc;
+            full.onload = () => {
+                modalImg.src = full.src;
+                document.getElementById('modal').style.display = 'flex';
+            };
+        }
+
+        function closeModal() {
+            document.getElementById('modal').style.display = 'none';
+        }
+
+        function formatTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+        }
+
+        loadPhotos();
+    </script>
+</body>
+</html>
