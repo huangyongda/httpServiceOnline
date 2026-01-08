@@ -1,173 +1,117 @@
 # Image HTTP Service
 
-一个功能强大的图片和视频浏览服务，支持缩略图生成、目录导航和媒体文件管理。
+这是一个轻量的图片/视频静态浏览与缩略图服务，使用 Go 编写，适合把媒体文件放在目录中并通过浏览器进行按日期分组浏览与播放。
 
-## 功能特性
+**主要功能**
+- 浏览图片（jpg/jpeg/png/gif）和视频（mp4/mov/avi/mkv）
+- 自动生成并缓存 100x100 中心裁剪缩略图（保存在 `thumb/`）
+- 视频自动提取第一帧作为缩略图（通过 `ffmpeg`）并显示时长（通过 `ffprobe`）
+- 按文件名中的 YYYYMMDD 或文件修改时间进行日期分组
+- 提供简单的 API：`/dirname` 查询目录，`/thumbImg/` 获取缩略图，静态文件由根路径提供
 
-- 📸 **图片浏览**：支持 JPG、JPEG、PNG、GIF 格式的图片展示
-- 🎬 **视频支持**：支持 MP4、MOV、AVI、MKV 格式的视频，自动生成第一帧作为缩略图和显示时长
-- 🗂️ **目录导航**：可视化目录浏览，轻松查看文件夹结构
-- 🖼️ **智能缩略图**：自动生成 100x100 的缩略图，支持中心裁剪和比例缩放
-- 📅 **日期分组**：根据文件名或修改时间自动提取日期，按日期分组展示媒体文件
-- 🚀 **懒加载**：实现图片的懒加载，提高加载性能
-- 🌐 **响应式设计**：网格布局自适应，适配各种屏幕尺寸
-- 🎞️ **视频元数据**：使用 ffprobe 提取视频时长信息
+**注意**：程序在启动时会检查 `ffmpeg` 是否存在；若缺失会打印提示并退出。
 
-## 环境要求
-
-- Go 1.11 或以上
-- FFmpeg（用于视频处理）
-  ```bash
-  # macOS
-  brew install ffmpeg
-  
-  # Ubuntu/Debian
-  sudo apt-get install ffmpeg
-  
-  # CentOS/RHEL
-  sudo yum install ffmpeg
-  ```
-
-## 项目结构
+**仓库布局（简要）**
 
 ```
 imghttpservice/
-├── main.go              # 后端服务代码
-├── static/              # 前端文件和媒体文件
-│   ├── index.html       # 前端页面
-│   └── [日期文件夹]/     # 按日期组织的媒体文件
-├── thumb/               # 自动生成的缩略图缓存目录
-└── README.md            # 项目文档
+├── main.go                 # 服务实现（路由、缩略图、日期提取等）
+├── index.html              # 前端页面（内嵌到二进制）
+├── static/                 # 媒体文件根目录（可通过 config.yaml 修改）
+└── thumb/                  # 自动生成的缩略图缓存
 ```
 
-## 安装和运行
+快速开始
 
-### 1. 克隆项目
+1) 安装依赖工具（必须）：
+
 ```bash
-git clone https://github.com/huangyongda/httpServiceOnline.git
-cd httpServiceOnline
+# macOS
+brew install ffmpeg
+
+# Ubuntu/Debian
+sudo apt-get install ffmpeg
 ```
 
-### 2. 安装依赖
+2) 使用源码运行：
+
 ```bash
 go mod download
-```
-
-### 3. 运行服务
-```bash
 go run main.go
 ```
 
-服务将在 `http://localhost:8080` 启动
+3) 或运行已编译的二进制（仓库里包含平台二进制）：
 
-### 4. 访问服务
-在浏览器中打开 `http://localhost:8080`
+```bash
+./httpservice-macos-amd64    # 或 httpservice-linux-amd64 / httpservice-macos-arm64
+```
 
-## 使用说明
+4) 打开浏览器访问： `http://localhost:8080`
 
-### 文件组织
+配置
 
-在 `static` 文件夹中组织媒体文件。程序会自动：
-1. 从文件名中提取 YYYYMMDD 格式的日期
-2. 若找不到有效日期，使用文件的修改时间
-3. 按日期分组展示
+程序会尝试读取当前目录下的 `config.yaml`（可选），支持字段：
 
-**文件名示例：**
-- `20260105_photo.jpg` → 显示在 2026-01-05
-- `IMG_20260108.mp4` → 显示在 2026-01-08
-- `vacation.jpg` → 显示在修改时间对应的日期
+- `static`：静态文件根目录（默认 `./static`）
+- `port`：服务端口（默认 `8080`）
 
-### 目录结构
+示例 `config.yaml`：
 
-在 `static` 中创建子目录，服务会在导航栏显示文件夹图标。点击可进入查看该目录下的媒体文件。
+```yaml
+static: ./static
+port: 8080
+```
+
+路由与接口
+
+- `GET /` ：返回内嵌的 `index.html`（前端 UI）。静态媒体文件由静态目录直接提供。
+- `GET /dirname?path=<dir>` ：返回目录下的文件列表（JSON），每项包含 `type`（image|video|dir）、`date`、`thumb`（缩略图路径，可直接访问）、`full`（文件或目录路径）、视频时含 `duration`。
+- `GET /thumbImg/<relpath>` ：返回（并在必要时生成）缩略图；对于视频缩略图路径通常以 `.mp4.jpg` 等形式请求。
+
+缩略图规则
+
+- 缩略图保存在仓库的 `thumb/` 下，对应源文件的相对路径。
+- 图片：`/thumbImg/<relpath>` 对应 `thumb/<relpath>`。
+- 视频：前端请求 `/thumbImg/<relpath>.jpg`，服务会通过 `ffmpeg` 提取第一帧并生成对应的 jpg 缩略图。
+
+如何组织媒体文件
+
+将媒体文件放到 `static/`（或通过 `config.yaml` 指定的目录）下，支持按日期建立子目录，也支持扁平文件名中包含 YYYYMMDD 来提取日期分组。
+
+示例：
 
 ```
 static/
 ├── 2026-01/
 │   ├── photo1.jpg
 │   └── video1.mp4
-└── 2025-12/
-    └── family.jpg
+└── vacation.jpg   # 若文件名不含日期，则使用修改时间
 ```
 
-## API 接口
+实现细节（快速参考）
 
-### GET /dirname
-获取指定目录的文件列表
+- 日期提取函数：`extractDateFromName`，会匹配文件名中的连续 8 位数字并尝试解析为 `YYYYMMDD`。
+- 缩略图生成：`generateThumb(src,dst)`，按最短边缩放到 100px，再中心裁剪为 100x100。
+- 视频时长：通过 `ffprobe` 获取并转换为 `MM:SS`。
 
-**参数：**
-- `path`：目录路径（可选，默认为 `/`）
+建议与常见问题
 
-**响应格式：**
-```json
-[
-  {
-    "type": "image",
-    "date": "2026-01-08",
-    "thumb": "/thumbImg/2026-01/photo.jpg",
-    "full": "/2026-01/photo.jpg"
-  },
-  {
-    "type": "video",
-    "date": "2026-01-08",
-    "thumb": "/thumbImg/2026-01/video.mp4.jpg",
-    "full": "/2026-01/video.mp4",
-    "duration": "02:30"
-  },
-  {
-    "type": "dir",
-    "date": "2026-01-08",
-    "full": "/2026-01"
-  }
-]
-```
+- 若服务提示找不到 `ffmpeg`，请先安装系统的 ffmpeg。运行 `ffmpeg -version` 验证。
+- 若要改变缩略图大小或质量，可修改 `main.go` 中 `generateThumb` 的相关常量与 `jpeg.Encode` 的质量参数。
+
+引用文件
+
+- 服务实现：[main.go](main.go)
+- 前端页面：[index.html](index.html)
+- 可选配置：[config.yaml](config.yaml)
+
+
 
 ### 效果
 
 ![alt text](image.png)
 ![alt text](image-1.png)
 
+许可证
 
-
-### GET /thumbImg/:path
-获取缩略图（自动生成并缓存）
-
-## 前端特性
-
-- **网格布局**：支持自适应列数的图片和视频网格
-- **模态框预览**：点击缩略图查看大图
-- **视频播放**：点击视频缩略图在新标签页打开播放
-- **日期分组**：媒体文件按日期分组展示
-- **文件夹导航**：可视化文件夹浏览，黄色文件夹图标标识
-
-## 技术栈
-
-### 后端
-- Go 标准库
-- `image` 包：图片处理
-- `nfnt/resize`：图片缩放
-- FFmpeg/FFprobe：视频处理
-
-### 前端
-- HTML5
-- CSS3（网格布局、Flexbox）
-- Vanilla JavaScript
-- IntersectionObserver API（懒加载）
-
-## 常见问题
-
-### Q: 如何改变缩略图大小？
-A: 在 `main.go` 中修改 `generateThumb` 函数的 `100` 值
-
-### Q: 如何支持更多的视频格式？
-A: 修改 `isVideo` 函数，添加更多的文件扩展名
-
-### Q: 视频时长显示错误怎么办？
-A: 确保系统已安装 ffmpeg，运行 `ffmpeg -version` 检查
-
-### Q: 缩略图生成很慢怎么办？
-A: 修改 `jpeg.Encode` 的质量参数（第二个参数），质量越低生成越快
-
-## 许可证
-
-MIT License
+MIT
