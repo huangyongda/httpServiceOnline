@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,9 +79,14 @@ func dirHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(relPath, "/") == false {
 				relPath = "/" + relPath
 			}
+			duration, err := getVideoDurationMMSS(filepath.Join("static", relPath))
+			if err != nil {
+				duration = "00:00"
+			}
 			item["thumb"] = "/thumbImg" + relPath + ".jpg" // 假设视频缩略图为 jpg
 			item["full"] = relPath
 			item["type"] = "video"
+			item["duration"] = duration
 		}
 
 		if isImage(f.Name()) {
@@ -96,6 +102,46 @@ func dirHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(list)
+}
+
+// getVideoDurationMMSS 获取视频时长，返回 "MM:SS" 格式的字符串，例如 "10:12"
+func getVideoDurationMMSS(videoPath string) (string, error) {
+	// 调用 ffprobe 获取视频元数据（JSON 格式）
+	cmd := exec.Command("ffprobe",
+		"-v", "quiet",
+		"-show_format",
+		"-of", "json",
+		videoPath,
+	)
+
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("ffprobe failed: %w", err)
+	}
+
+	// 解析 JSON
+	var result struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return "", fmt.Errorf("failed to parse ffprobe output: %w", err)
+	}
+
+	// 转换为秒（浮点数）
+	durationSec, err := strconv.ParseFloat(result.Format.Duration, 64)
+	if err != nil {
+		return "", fmt.Errorf("invalid duration value: %w", err)
+	}
+
+	// 转换为 MM:SS（总分钟数可能 > 59）
+	duration := time.Duration(durationSec * float64(time.Second))
+	totalSeconds := int64(duration.Seconds())
+	minutes := totalSeconds / 60
+	seconds := totalSeconds % 60
+
+	return fmt.Sprintf("%02d:%02d", minutes, seconds), nil
 }
 
 // extractDateFromName 从任意文件名中提取第一个有效的 YYYYMMDD 日期并格式化为 YYYY-MM-DD

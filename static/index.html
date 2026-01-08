@@ -28,14 +28,19 @@
         .grid img.loaded { filter: none; }
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); justify-content: center; align-items: center; }
         .modal img { max-width: 90%; max-height: 90%; }
+        .folder-icon { filter: invert(0.4) saturate(2) hue-rotate(30deg); }
     </style>
 </head>
 <body>
     <!-- 如果是目录，点击进入该目录查看图片。 -->
     <div style="padding:10px;">
-        <a href="/" style="text-decoration:none; color:#007BFF;">Home</a>
-        <div class="dir_list">
-            <a href=""></a>
+        <div class="dir_list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 15px;">
+            <div style="text-align: center;">
+                <a href="/" style="text-decoration: none; color: #333; display: flex; flex-direction: column; align-items: center;">
+                    <div style="width: 100px; height: 100px; display: flex; justify-content: center; align-items: center; font-size: 64px;" class="folder-icon">📁</div>
+                    <div style="margin-top: 8px; font-size: 14px; word-wrap: break-word; word-break: break-all; max-width: 120px;">根目录</div>
+                </a>
+            </div>
         </div>
     </div>
     <div class="gallery" id="gallery"></div>
@@ -50,14 +55,45 @@
             const photos = await response.json(); // 格式: [{date, full, thumb, type}...]
 
             const dirListDiv = document.querySelector('.dir_list');
+            const existingRoot = dirListDiv.querySelector('a[href="/"]').parentElement;
             dirListDiv.innerHTML = '';
+            dirListDiv.appendChild(existingRoot);
+            
             photos.filter(p => p.type === 'dir').forEach(dir => {
+                const wrapper = document.createElement('div');
+                wrapper.style.textAlign = 'center';
+                wrapper.style.textDecoration = 'none';
+                
                 const a = document.createElement('a');
                 a.href = `?path=${encodeURIComponent(dir.full)}`;
-                a.textContent = dir.full.split('/').pop() || '/';
-                a.style.display = 'block';
-                a.style.marginBottom = '5px';
-                dirListDiv.appendChild(a);
+                a.style.textDecoration = 'none';
+                a.style.color = '#333';
+                a.style.display = 'flex';
+                a.style.flexDirection = 'column';
+                a.style.alignItems = 'center';
+                
+                const iconDiv = document.createElement('div');
+                iconDiv.style.width = '100px';
+                iconDiv.style.height = '100px';
+                iconDiv.style.display = 'flex';
+                iconDiv.style.justifyContent = 'center';
+                iconDiv.style.alignItems = 'center';
+                iconDiv.style.fontSize = '64px';
+                iconDiv.className = 'folder-icon';
+                iconDiv.textContent = '📁';
+                
+                const nameDiv = document.createElement('div');
+                nameDiv.style.marginTop = '8px';
+                nameDiv.style.fontSize = '14px';
+                nameDiv.style.wordWrap = 'break-word';
+                nameDiv.style.wordBreak = 'break-all';
+                nameDiv.style.maxWidth = '120px';
+                nameDiv.textContent = dir.full.split('/').pop() || '/';
+                
+                a.appendChild(iconDiv);
+                a.appendChild(nameDiv);
+                wrapper.appendChild(a);
+                dirListDiv.appendChild(wrapper);
             });
 
             // 过滤仅图片 或 视频
@@ -101,19 +137,8 @@
                     if (photo.type === 'video') {
                         const dur = document.createElement('div');
                         dur.className = 'duration';
-                        dur.textContent = '00:00';
+                        dur.textContent = photo.duration || '00:00';
                         wrapper.appendChild(dur);
-
-                        const v = document.createElement('video');
-                        v.preload = 'metadata';
-                        v.src = photo.full;
-                        v.onloadedmetadata = () => {
-                            const seconds = Math.floor(v.duration || 0);
-                            dur.textContent = formatTime(seconds);
-                        };
-                        v.onerror = () => {
-                            // 若元数据无法读取，保留默认显示
-                        };
                     }
 
                     grid.appendChild(wrapper);
