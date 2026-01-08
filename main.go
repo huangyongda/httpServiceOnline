@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -19,9 +20,46 @@ import (
 	"time"
 
 	"github.com/nfnt/resize"
+	"gopkg.in/yaml.v3"
 )
 
+//go:embed index.html
+var indexHTML embed.FS
+
 var thumbMutex sync.Mutex
+
+// 可配置项（默认为以下值）
+var staticDir = "./static"
+var serverPort = 8080
+
+// loadConfig 从 config.yaml 读取可选配置：static（字符串）和 port（整数）
+func loadConfig() {
+	data, err := os.ReadFile("config.yaml")
+	if err != nil {
+		if os.IsNotExist(err) {
+			fmt.Println("config.yaml 未找到，使用默认配置")
+			return
+		}
+		fmt.Println("读取 config.yaml 失败：", err)
+		return
+	}
+
+	var cfg struct {
+		Static string `yaml:"static"`
+		Port   int    `yaml:"port"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		fmt.Println("解析 config.yaml 失败：", err)
+		return
+	}
+	if cfg.Static != "" {
+		staticDir = cfg.Static
+	}
+	if cfg.Port != 0 {
+		serverPort = cfg.Port
+	}
+
+}
 
 func main() {
 
@@ -32,16 +70,50 @@ func main() {
 		return
 	}
 
+	// 加载可选配置
+	loadConfig()
+
+	// 确保静态目录存在
+	if err := os.MkdirAll(staticDir, 0755); err != nil {
+		fmt.Println("创建静态目录失败：", err)
+		return
+	}
+	fmt.Printf("已加载配置：static=%s port=%d\n", staticDir, serverPort)
+
 	preGenerateThumbs()
 	http.HandleFunc("/thumbImg/", thumbHandler)
-	http.Handle("/", http.FileServer(http.Dir("./static")))
+	http.HandleFunc("/", rootHandler)
 	http.HandleFunc("/dirname", dirHandler) // 新路由
-	http.ListenAndServe(":8080", nil)
+	addr := fmt.Sprintf(":%d", serverPort)
+	err = http.ListenAndServe(addr, nil)
+	if err != nil {
+		fmt.Println("启动服务器失败：", err)
+		return
+	}
+}
+
+func rootHandler(w http.ResponseWriter, r *http.Request) {
+	//输出日志 时间 路径 和来源IP
+	fmt.Printf("[%s] %s from %s\n", time.Now().Format("2006-01-02 15:04:05"), r.URL.Path, r.RemoteAddr)
+
+	// 如果访问根路径 / 则自动返回 index.html
+	if r.URL.Path == "/" {
+		data, err := indexHTML.ReadFile("index.html")
+		if err != nil {
+			http.Error(w, "找不到 index.html", 404)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(data)
+		return
+	}
+	// 其他路径使用文件服务器
+	http.FileServer(http.Dir(staticDir)).ServeHTTP(w, r)
 }
 
 func dirHandler(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
-	dir := filepath.Join("static", filepath.Clean(path))
+	dir := filepath.Join(staticDir, filepath.Clean(path))
 
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -79,7 +151,7 @@ func dirHandler(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(relPath, "/") == false {
 				relPath = "/" + relPath
 			}
-			duration, err := getVideoDurationMMSS(filepath.Join("static", relPath))
+			duration, err := getVideoDurationMMSS(filepath.Join(staticDir, relPath))
 			if err != nil {
 				duration = "00:00"
 			}
@@ -168,7 +240,7 @@ func extractDateFromName(filename string) (string, error) {
 
 func thumbHandler(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/thumbImg/")
-	filePath := filepath.Join("static", path)
+	filePath := filepath.Join(staticDir, path)
 
 	// 只处理图片
 	if !isImage(filePath) {
@@ -297,11 +369,15 @@ func generateThumb(src, dst string) error {
 
 // 预生成所有图片缩略图（可选，启动时运行）
 func preGenerateThumbs() error {
-	return filepath.WalkDir("static", func(path string, d fs.DirEntry, err error) error {
+	return filepath.WalkDir(staticDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !isImage(path) {
 			return err
 		}
-		thumbPath := filepath.Join("thumb", strings.TrimPrefix(path, "static"+string(filepath.Separator)))
+		rel, rerr := filepath.Rel(staticDir, path)
+		if rerr != nil {
+			return rerr
+		}
+		thumbPath := filepath.Join("thumb", rel)
 		if _, err := os.Stat(thumbPath); os.IsNotExist(err) {
 			generateThumb(path, thumbPath)
 		}
